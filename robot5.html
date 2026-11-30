@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="ht">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Robot Siyal</title>
+<style>
+  :root { --bg:#0f1115; --card:#1a1d24; --txt:#e8eaed; --mut:#8b92a0; --up:#22c55e; --dn:#ef4444; --acc:#3b82f6; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:env(safe-area-inset-top,0) 14px env(safe-area-inset-bottom,0); background:var(--bg); color:var(--txt);
+         font-family:-apple-system,system-ui,Segoe UI,Roboto,sans-serif; }
+  h1 { font-size:18px; margin:14px 0 4px; }
+  .sub { color:var(--mut); font-size:12px; margin-bottom:12px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+  .chip { padding:8px 12px; border-radius:20px; background:var(--card); border:1px solid #2a2e38; font-size:14px; color:var(--mut); }
+  .chip.on { background:var(--acc); color:#fff; border-color:var(--acc); }
+  button.main { width:100%; padding:14px; font-size:16px; font-weight:600; border:0; border-radius:12px; background:var(--acc); color:#fff; }
+  button.main.stop { background:#374151; }
+  .status { display:flex; align-items:center; gap:8px; margin:12px 0; font-size:13px; color:var(--mut); }
+  .dot { width:10px; height:10px; border-radius:50%; background:#6b7280; }
+  .dot.ok { background:var(--up); }
+  .pairs { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:14px; }
+  .pair { background:var(--card); border-radius:10px; padding:10px; font-size:13px; }
+  .pair b { display:block; font-size:14px; margin-bottom:2px; }
+  .up { color:var(--up); } .dn { color:var(--dn); }
+  h2 { font-size:14px; color:var(--mut); margin:16px 0 8px; font-weight:600; }
+  .sig { background:var(--card); border-radius:12px; padding:12px 14px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center; border-left:5px solid; }
+  .sig.CALL { border-color:var(--up); } .sig.PUT { border-color:var(--dn); }
+  .sig .big { font-size:18px; font-weight:700; }
+  .sig .meta { font-size:12px; color:var(--mut); text-align:right; }
+  .res button { background:#2a2e38; border:0; color:var(--txt); border-radius:8px; padding:6px 10px; margin:6px 6px 0 0; font-size:13px; }
+  .score { font-size:13px; color:var(--mut); margin-bottom:8px; }
+  .warn { font-size:11px; color:var(--mut); margin:18px 0 24px; line-height:1.5; }
+  .outcome { font-size:15px; font-weight:700; padding:8px 4px 12px; color:var(--mut); }
+  .outcome.win { color:var(--up); } .outcome.loss { color:var(--dn); }
+  .tools { display:flex; gap:8px; margin-bottom:12px; }
+  .tools button { flex:1; padding:9px; border:1px solid #2a2e38; border-radius:10px; background:var(--card); color:var(--txt); font-size:13px; }
+  .exps { display:flex; gap:8px; margin-bottom:12px; align-items:center; font-size:13px; color:var(--mut); }
+  .exps .chip { flex:1; text-align:center; padding:9px 4px; }
+  button.main.sec { background:#374151; margin-top:10px; }
+  .bt { background:var(--card); border-radius:12px; padding:12px 14px; margin-top:10px; font-size:13px; line-height:1.6; }
+  .bt b { font-size:14px; }
+  .bt .row { padding:8px 0; border-top:1px solid #2a2e38; }
+  .bt .good { color:var(--up); } .bt .bad { color:var(--dn); } .bt .neu { color:#f59e0b; }
+  .flash { animation:flash 1s ease-out; }
+  @keyframes flash { from { background:#334155; } to { background:var(--card); } }
+</style>
+</head>
+<body>
+<h1>📡 Robot Siyal — Supertrend + MACD</h1>
+<div class="sub">Bouji 1 minit · done Deriv · pa konekte ak Pocket Option</div>
+
+<div class="chips" id="chips"></div>
+<div class="tools"><button id="all">Tout chwazi</button><button id="none">Efase</button><button id="rsiBtn">RSI: AKTIF</button></div>
+<div class="exps"><span>Ekspirasyon:</span><span id="exps" style="display:contents"></span></div>
+<button class="main" id="go">▶ Kòmanse</button>
+<button class="main sec" id="bt">📊 Tès sou done pase (pè ou chwazi yo)</button>
+<div id="btout"></div>
+
+<div class="status"><span class="dot" id="dot"></span><span id="stat">Pa konekte</span></div>
+<div class="pairs" id="pairs"></div>
+
+<h2>SIYAL YO</h2>
+<div class="score" id="score">Viktwa: 0 · Defèt: 0</div>
+<div id="log"><div class="sub">Pa gen siyal ankò. Kite paj la ouvè epi ekran an limen.</div></div>
+
+<div class="warn">
+  Siyal yo pa garanti. Pri Deriv ka diferan yon ti kras de Pocket Option. Antre sou ekspirasyon 1 minit, teste sou demo anvan, epi pa riske plis pase sa w ka pèdi.
+</div>
+
+<script>
+const ST_PERIOD = 10, ST_MULT = 3.0, MF = 12, MS = 26, MSIG = 9, RSI_P = 14;
+let useRsi = true;
+
+function ema(values, span) {
+  const a = 2 / (span + 1), out = [values[0]];
+  for (let i = 1; i < values.length; i++) out.push(a * values[i] + (1 - a) * out[i - 1]);
+  return out;
+}
+
+function supertrend(c) {
+  const n = c.length, alpha = 1 / ST_PERIOD;
+  const tr = c.map((x, i) => i === 0 ? x.high - x.low :
+    Math.max(x.high - x.low, Math.abs(x.high - c[i-1].close), Math.abs(x.low - c[i-1].close)));
+  const atr = [tr[0]];
+  for (let i = 1; i < n; i++) atr.push(alpha * tr[i] + (1 - alpha) * atr[i-1]);
+  const ub = c.map((x, i) => (x.high + x.low) / 2 + ST_MULT * atr[i]);
+  const lb = c.map((x, i) => (x.high + x.low) / 2 - ST_MULT * atr[i]);
+  const upper = ub.slice(), lower = lb.slice(), dir = new Array(n).fill(1);
+  for (let i = 1; i < n; i++) {
+    upper[i] = (ub[i] < upper[i-1] || c[i-1].close > upper[i-1]) ? ub[i] : upper[i-1];
+    lower[i] = (lb[i] > lower[i-1] || c[i-1].close < lower[i-1]) ? lb[i] : lower[i-1];
+    if (dir[i-1] === 1) dir[i] = c[i].close < lower[i] ? -1 : 1;
+    else dir[i] = c[i].close > upper[i] ? 1 : -1;
+  }
+  return dir;
+}
+
+function rsi(closes, period) {
+  const n = closes.length;
+  if (n <= period) return null;
+  let gain = 0, loss = 0;
+  for (let i = 1; i <= period; i++) { const d = closes[i] - closes[i-1]; if (d >= 0) gain += d; else loss -= d; }
+  let ag = gain / period, al = loss / period;
+  for (let i = period + 1; i < n; i++) {
+    const d = closes[i] - closes[i-1];
+    ag = (ag * (period - 1) + Math.max(d, 0)) / period;
+    al = (al * (period - 1) + Math.max(-d, 0)) / period;
+  }
+  return al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+}
+
+function analyze(c) {
+  if (c.length < MS + MSIG + 5) return null;
+  const closes = c.map(x => x.close);
+  const ef = ema(closes, MF), es = ema(closes, MS);
+  const line = ef.map((v, i) => v - es[i]);
+  const sig = ema(line, MSIG);
+  const dir = supertrend(c);
+  const n = c.length - 1, p = n - 1;
+  const hist = line[n] - sig[n];
+  const crossUp = line[p] <= sig[p] && line[n] > sig[n];
+  const crossDn = line[p] >= sig[p] && line[n] < sig[n];
+  const flipUp = dir[p] === -1 && dir[n] === 1;
+  const flipDn = dir[p] === 1 && dir[n] === -1;
+  let signal = null;
+  if ((crossUp && dir[n] === 1) || (flipUp && hist > 0)) signal = 'CALL';
+  else if ((crossDn && dir[n] === -1) || (flipDn && hist < 0)) signal = 'PUT';
+  const rv = rsi(closes, RSI_P);
+  if (useRsi && rv !== null) {
+    if (signal === 'CALL' && rv >= 70) signal = null;
+    if (signal === 'PUT' && rv <= 30) signal = null;
+  }
+  return { signal, trend: dir[n], price: closes[n], rsi: rv };
+}
+
+// ---------- UI + koneksyon ----------
+const PAIRS = {
+  'AUD/CAD':'frxAUDCAD', 'AUD/CHF':'frxAUDCHF', 'AUD/JPY':'frxAUDJPY', 'AUD/NZD':'frxAUDNZD',
+  'AUD/USD':'frxAUDUSD', 'CAD/CHF':'frxCADCHF', 'CAD/JPY':'frxCADJPY', 'CHF/JPY':'frxCHFJPY',
+  'EUR/AUD':'frxEURAUD', 'EUR/CAD':'frxEURCAD', 'EUR/CHF':'frxEURCHF', 'EUR/GBP':'frxEURGBP',
+  'EUR/JPY':'frxEURJPY', 'EUR/NZD':'frxEURNZD', 'EUR/USD':'frxEURUSD', 'GBP/AUD':'frxGBPAUD',
+  'GBP/CAD':'frxGBPCAD', 'GBP/CHF':'frxGBPCHF', 'GBP/JPY':'frxGBPJPY', 'GBP/NZD':'frxGBPNZD',
+  'GBP/USD':'frxGBPUSD', 'NZD/JPY':'frxNZDJPY', 'NZD/USD':'frxNZDUSD', 'USD/CAD':'frxUSDCAD',
+  'USD/CHF':'frxUSDCHF', 'USD/JPY':'frxUSDJPY', 'XAU/USD':'frxXAUUSD' };
+const selected = new Set(['frxEURUSD']);
+const feeds = {};
+let ws = null, running = false, wakeLock = null, audioCtx = null, wins = 0, losses = 0, retry = null;
+
+const $ = id => document.getElementById(id);
+const nameOf = sym => Object.keys(PAIRS).find(k => PAIRS[k] === sym) || sym;
+
+function drawChips() {
+  $('chips').innerHTML = '';
+  for (const [label, sym] of Object.entries(PAIRS)) {
+    const d = document.createElement('div');
+    d.className = 'chip' + (selected.has(sym) ? ' on' : '');
+    d.textContent = label;
+    d.onclick = () => {
+      if (running) return;
+      selected.has(sym) ? selected.delete(sym) : selected.add(sym);
+      if (selected.size === 0) selected.add(sym);
+      drawChips();
+    };
+    $('chips').appendChild(d);
+  }
+}
+drawChips();
+$('all').onclick = () => { if (running) return; Object.values(PAIRS).forEach(s => selected.add(s)); drawChips(); };
+$('none').onclick = () => { if (running) return; selected.clear(); selected.add('frxEURUSD'); drawChips(); };
+
+$('rsiBtn').onclick = () => { useRsi = !useRsi; $('rsiBtn').textContent = 'RSI: ' + (useRsi ? 'AKTIF' : 'ETEN'); };
+
+function setStatus(ok, text) { $('dot').className = 'dot' + (ok ? ' ok' : ''); $('stat').textContent = text; }
+
+function drawPairs() {
+  $('pairs').innerHTML = '';
+  for (const sym of selected) {
+    const f = feeds[sym]; if (!f) continue;
+    if (f.unavailable) { const u = document.createElement('div'); u.className = 'pair'; u.innerHTML = `<b>${nameOf(sym)}</b><span style="color:var(--mut)">${f.unavailable}</span>`; $('pairs').appendChild(u); continue; }
+    const t = f.trend === undefined ? '…' : (f.trend === 1 ? '<span class="up">▲ monte</span>' : '<span class="dn">▼ desann</span>');
+    const d = document.createElement('div');
+    d.className = 'pair';
+    d.innerHTML = `<b>${nameOf(sym)}</b>${f.price !== undefined ? f.price : '…'} · ${t}<br>RSI ${f.rsi != null ? f.rsi.toFixed(0) : '…'}`;
+    $('pairs').appendChild(d);
+  }
+}
+
+function beep(kind) {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = kind === 'CALL' ? 880 : 440;
+    g.gain.value = 0.25;
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + 0.35);
+  } catch (e) {}
+  if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
+}
+
+const pending = [];
+const PAYOUT = 0.92;
+let expSec = 60;
+const stats = { 5: { w: 0, l: 0 }, 15: { w: 0, l: 0 }, 30: { w: 0, l: 0 }, 60: { w: 0, l: 0 } };
+
+function wilson(w, n) {
+  if (!n) return [0, 1];
+  const z = 1.96, p = w / n, d = 1 + z * z / n, c = p + z * z / (2 * n);
+  const m = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n));
+  return [(c - m) / d, (c + m) / d];
+}
+const BE = 1 / (1 + PAYOUT);
+function verdict(w, n) {
+  if (n < 30) return ['neu', `Pa ase done (${n} siyal). Pa konte sou pousantaj la.`];
+  const [lo, hi] = wilson(w, n);
+  if (lo > BE) return ['good', 'Pi wo pase pwen ekilib, menm nan pi move ka.'];
+  if (hi < BE) return ['bad', 'Anba pwen ekilib: règ la pèdi lajan sou done sa yo.'];
+  return ['neu', 'Pa ka distenge de pwen ekilib: pa gen avantaj pwouve.'];
+}
+function pctLine(w, n) {
+  if (!n) return 'pa gen rezilta ankò';
+  const [lo, hi] = wilson(w, n);
+  return `${Math.round(100 * w / n)}% (entèval 95%: ${Math.round(100 * lo)}–${Math.round(100 * hi)}%)`;
+}
+
+function drawExps() {
+  $('exps').innerHTML = '';
+  [5, 15, 30, 60].forEach(s => {
+    const d = document.createElement('div');
+    d.className = 'chip' + (expSec === s ? ' on' : '');
+    d.textContent = s + ' s';
+    d.onclick = () => { expSec = s; drawExps(); updateScore(); };
+    $('exps').appendChild(d);
+  });
+}
+let ties = 0;
+
+function updateScore() {
+  const s = stats[expSec], n = s.w + s.l;
+  const v = verdict(s.w, n);
+  $('score').innerHTML = `Ekspirasyon ${expSec} s: Viktwa ${s.w} · Defèt ${s.l}<br>Pousantaj: ${pctLine(s.w, n)}<br>` +
+    `Pwen ekilib (peyman ${Math.round(PAYOUT * 100)}%): ${(BE * 100).toFixed(1)}%<br><span class="${'bt ' + v[0]}" style="background:none;padding:0">${v[1]}</span>`;
+}
+
+function addSignal(sym, kind, price, rsiVal) {
+  const log = $('log');
+  if (log.firstElementChild && log.firstElementChild.classList.contains('sub')) log.innerHTML = '';
+  const f = feeds[sym];
+  const entry = (f && f.price !== undefined) ? f.price : price;
+  const t = new Date().toLocaleTimeString();
+  const el = document.createElement('div');
+  el.className = 'sig-wrap flash';
+  el.innerHTML = `<div class="sig ${kind}">
+      <div><div class="big ${kind === 'CALL' ? 'up' : 'dn'}">${kind === 'CALL' ? '🟢 CALL ▲' : '🔴 PUT ▼'}</div>
+      <div>${nameOf(sym)}</div></div>
+      <div class="meta">${t}<br>antre ${entry}<br>ekspirasyon ${expSec} s<br>RSI ${rsiVal != null ? rsiVal.toFixed(0) : '-'}<br><span class="cd">${expSec} s</span></div></div>
+      <div class="outcome">N ap tann rezilta…</div>`;
+  log.prepend(el);
+  pending.push({ sym, kind, entry, exp: expSec, end: Date.now() + expSec * 1000, el });
+  beep(kind);
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (let i = pending.length - 1; i >= 0; i--) {
+    const s = pending[i], left = Math.ceil((s.end - now) / 1000);
+    const cd = s.el.querySelector('.cd'), out = s.el.querySelector('.outcome');
+    if (left > 0) { cd.textContent = left + ' s'; continue; }
+    const f = feeds[s.sym], exit = f ? f.price : undefined;
+    cd.textContent = 'fini';
+    if (exit === undefined) {
+      out.textContent = 'Pa gen rezilta (pa gen pri)';
+    } else if (exit === s.entry) {
+      out.textContent = `➖ Egalite · ${s.entry} → ${exit}`;
+    } else {
+      const win = s.kind === 'CALL' ? exit > s.entry : exit < s.entry;
+      win ? stats[s.exp].w++ : stats[s.exp].l++;
+      out.textContent = (win ? '✅ VIKTWA' : '❌ DEFÈT') + ` · ${s.entry} → ${exit}`;
+      out.className = 'outcome ' + (win ? 'win' : 'loss');
+      if (navigator.vibrate) navigator.vibrate(win ? [200] : [100, 60, 100, 60, 100]);
+      updateScore();
+    }
+    pending.splice(i, 1);
+  }
+}, 1000);
+
+function closedCandles(f) {
+  const keys = [...f.candles.keys()].sort((a, b) => a - b).filter(k => k < f.lastOpen);
+  return keys.map(k => f.candles.get(k));
+}
+
+const URLS = ['wss://api.derivws.com/trading/v1/options/ws/public',
+              'wss://ws.derivws.com/websockets/v3?app_id=1089'];
+let urlIdx = 0, gotData = false;
+const reqMap = {};
+
+function symOf(msg) {
+  if (msg.req_id && reqMap[msg.req_id]) return reqMap[msg.req_id];
+  if (msg.echo_req && msg.echo_req.ticks_history) return msg.echo_req.ticks_history;
+  if (msg.ohlc) return msg.ohlc.symbol || msg.ohlc.underlying_symbol;
+  return null;
+}
+
+function onMsg(ev) {
+  const msg = JSON.parse(ev.data);
+  if (msg.error) {
+    const es = symOf(msg);
+    if (es && feeds[es]) { feeds[es].unavailable = /closed/i.test((msg.error.message || '') + (msg.error.code || '')) ? 'mache fèmen' : 'pa disponib sou Deriv'; drawPairs(); return; }
+    setStatus(false, 'Erè: ' + (msg.error.message || msg.error.code)); return;
+  }
+  if (msg.msg_type === 'candles') {
+    const sym = symOf(msg), f = feeds[sym]; if (!f) return;
+    gotData = true;
+    f.candles.clear();
+    msg.candles.forEach(c => f.candles.set(c.epoch, { high: +c.high, low: +c.low, close: +c.close }));
+    f.lastOpen = Math.max(...f.candles.keys());
+    const r = analyze(closedCandles(f));
+    if (r) { f.trend = r.trend; f.price = r.price; f.rsi = r.rsi; }
+    setStatus(true, 'Konekte · n ap tann siyal…');
+    drawPairs();
+  } else if (msg.msg_type === 'ohlc') {
+    const o = msg.ohlc, sym = symOf(msg), f = feeds[sym]; if (!f) return;
+    const ot = +(o.open_time || o.open_epoch || Math.floor(+o.epoch / 60) * 60);
+    f.candles.set(ot, { high: +o.high, low: +o.low, close: +o.close });
+    f.price = +o.close;
+    if (f.lastOpen !== undefined && ot > f.lastOpen) {
+      f.lastOpen = ot;
+      const r = analyze(closedCandles(f));
+      if (r) { f.trend = r.trend; f.rsi = r.rsi; if (r.signal) addSignal(sym, r.signal, r.price, r.rsi); }
+    }
+    drawPairs();
+  }
+}
+
+function connect() {
+  gotData = false;
+  ws = new WebSocket(URLS[urlIdx]);
+  setStatus(false, 'N ap konekte (opsyon ' + (urlIdx + 1) + '/' + URLS.length + ')…');
+  ws.onopen = () => {
+    let i = 0;
+    for (const sym of selected) {
+      i++; reqMap[i] = sym;
+      feeds[sym] = feeds[sym] || { candles: new Map() };
+      ws.send(JSON.stringify({ ticks_history: sym, adjust_start_time: 1, count: 300, end: 'latest',
+                               granularity: 60, style: 'candles', subscribe: 1, req_id: i }));
+    }
+  };
+  ws.onmessage = onMsg;
+  ws.onclose = () => {
+    if (!running) return;
+    if (!gotData) urlIdx = (urlIdx + 1) % URLS.length;
+    setStatus(false, 'Koneksyon koupe, n ap eseye ankò…');
+    retry = setTimeout(connect, 3000);
+  };
+  ws.onerror = () => ws.close();
+}
+
+// ---------- Tès sou done pase ----------
+function fetchHistory(sym, req) {
+  const order = [urlIdx, (urlIdx + 1) % URLS.length];
+  const tryUrl = k => new Promise((resolve, reject) => {
+    let sock;
+    try { sock = new WebSocket(URLS[order[k]]); } catch (e) { reject(e); return; }
+    const to = setTimeout(() => { try { sock.close(); } catch (e) {} reject(new Error('tan fini')); }, 20000);
+    sock.onopen = () => sock.send(JSON.stringify(Object.assign({ ticks_history: sym, end: 'latest', req_id: 777 }, req)));
+    sock.onmessage = ev => {
+      const m = JSON.parse(ev.data);
+      if (m.error) { clearTimeout(to); sock.close(); reject(new Error(m.error.message || m.error.code)); return; }
+      if (m.msg_type === 'candles' || m.msg_type === 'history') { clearTimeout(to); sock.close(); urlIdx = order[k]; resolve(m); }
+    };
+    sock.onerror = () => { clearTimeout(to); reject(new Error('koneksyon')); };
+  });
+  return tryUrl(0).catch(err => {
+    if (/mache|market|closed/i.test(err.message)) throw err;
+    return tryUrl(1);
+  });
+}
+
+function priceAt(times, prices, T) {
+  let lo = 0, hi = times.length - 1, ans = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (times[mid] <= T) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+  return ans < 0 ? null : prices[ans];
+}
+
+function tally(r, kind, e, x) {
+  if (e == null || x == null) return;
+  if (x === e) { r.t++; return; }
+  const win = kind === 'CALL' ? x > e : x < e;
+  win ? r.w++ : r.l++;
+}
+
+async function backtestSym(sym) {
+  const cm = await fetchHistory(sym, { adjust_start_time: 1, count: 5000, granularity: 60, style: 'candles' });
+  const cs = cm.candles.map(c => ({ epoch: +c.epoch, high: +c.high, low: +c.low, close: +c.close }));
+  let times = [], prices = [];
+  try {
+    const tk = await fetchHistory(sym, { count: 5000, style: 'ticks' });
+    times = tk.history.times.map(Number); prices = tk.history.prices.map(Number);
+  } catch (e) { /* tik pa disponib: sèlman 60 s */ }
+  const res = { 5: { w: 0, l: 0, t: 0 }, 15: { w: 0, l: 0, t: 0 }, 30: { w: 0, l: 0, t: 0 }, 60: { w: 0, l: 0, t: 0 } };
+  for (let i = 44; i < cs.length - 2; i++) {
+    if (i % 250 === 0) await new Promise(r => setTimeout(r));
+    const a = analyze(cs.slice(Math.max(0, i - 299), i + 1));
+    if (!a || !a.signal) continue;
+    tally(res[60], a.signal, cs[i].close, cs[i + 1].close);
+    const T = cs[i].epoch + 60;
+    if (times.length && T >= times[0] && T + 30 <= times[times.length - 1]) {
+      const pe = priceAt(times, prices, T);
+      for (const s of [5, 15, 30]) tally(res[s], a.signal, pe, priceAt(times, prices, T + s));
+    }
+  }
+  return { res, nCandles: cs.length, nTicks: times.length };
+}
+
+let btRunning = false;
+$('bt').onclick = async () => {
+  if (btRunning) return;
+  btRunning = true;
+  const syms = [...selected].slice(0, 6);
+  const out = $('btout');
+  const total = { 5: { w: 0, l: 0, t: 0 }, 15: { w: 0, l: 0, t: 0 }, 30: { w: 0, l: 0, t: 0 }, 60: { w: 0, l: 0, t: 0 } };
+  const notes = [];
+  let ok = 0;
+  for (let k = 0; k < syms.length; k++) {
+    out.innerHTML = `<div class="bt">N ap chaje done ak teste ${nameOf(syms[k])} (${k + 1}/${syms.length})…</div>`;
+    try {
+      const r = await backtestSym(syms[k]);
+      ok++;
+      for (const s of [5, 15, 30, 60]) { total[s].w += r.res[s].w; total[s].l += r.res[s].l; total[s].t += r.res[s].t; }
+      notes.push(`${nameOf(syms[k])}: ${r.nCandles} bouji, ${r.nTicks} tik`);
+    } catch (e) {
+      notes.push(`${nameOf(syms[k])}: pa ka chaje (${e.message})`);
+    }
+  }
+  btRunning = false;
+  if (!ok) { out.innerHTML = `<div class="bt"><b>Tès la pa mache</b><br>${notes.join('<br>')}</div>`; return; }
+  let html = `<div class="bt"><b>Tès sou done pase</b> (règ la ak RSI ${useRsi ? 'aktif' : 'eten'}, peyman ${Math.round(PAYOUT * 100)}%, pwen ekilib ${(BE * 100).toFixed(1)}%)`;
+  for (const s of [60, 30, 15, 5]) {
+    const t = total[s], n = t.w + t.l, v = verdict(t.w, n);
+    html += `<div class="row"><b>${s} s</b> · ${n} siyal · ${t.w} genyen / ${t.l} pèdi${t.t ? ' / ' + t.t + ' egalite' : ''}<br>` +
+            `Pousantaj: ${pctLine(t.w, n)}<br><span class="${v[0]}">${v[1]}</span></div>`;
+  }
+  html += `<div class="row" style="color:var(--mut)">${notes.join('<br>')}<br>Ekspirasyon 5/15/30 s teste sèlman sou dènye tik yo (kèk èdtan), kidonk done yo piti. 60 s itilize apeprè 3 jou bouji.<br>Rezilta pase yo pa garanti avni.</div></div>`;
+  out.innerHTML = html;
+};
+
+async function start() {
+  running = true;
+  $('go').textContent = '⏹ Kanpe'; $('go').classList.add('stop');
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) {}
+  try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  connect();
+}
+function stop() {
+  running = false; clearTimeout(retry);
+  if (ws) ws.close();
+  if (wakeLock) { wakeLock.release(); wakeLock = null; }
+  $('go').textContent = '▶ Kòmanse'; $('go').classList.remove('stop');
+  setStatus(false, 'Kanpe');
+}
+$('go').onclick = () => running ? stop() : start();
+document.addEventListener('visibilitychange', async () => {
+  if (running && document.visibilityState === 'visible' && navigator.wakeLock) {
+    try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+});
+drawExps();
+updateScore();
+</script>
+</body>
+</html>
