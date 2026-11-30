@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ht">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Robot Foto</title>
+<style>
+  :root { --bg:#0f1115; --card:#1a1d24; --txt:#e8eaed; --mut:#8b92a0; --up:#22c55e; --dn:#ef4444; --acc:#3b82f6; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:env(safe-area-inset-top,0) 14px env(safe-area-inset-bottom,0); background:var(--bg); color:var(--txt);
+         font-family:-apple-system,system-ui,Segoe UI,Roboto,sans-serif; }
+  h1 { font-size:18px; margin:14px 0 4px; }
+  .sub { color:var(--mut); font-size:12px; margin-bottom:12px; line-height:1.5; }
+  .btn { display:block; width:100%; padding:14px; font-size:16px; font-weight:600; border:0; border-radius:12px; background:var(--acc); color:#fff; text-align:center; margin-bottom:10px; }
+  .btn.sec { background:#374151; }
+  .btn:disabled { opacity:.4; }
+  #file { display:none; }
+  .wrap { position:relative; margin-bottom:10px; }
+  canvas { width:100%; border-radius:10px; background:#000; touch-action:none; display:block; }
+  .steps { background:var(--card); border-radius:10px; padding:10px 12px; font-size:13px; color:var(--mut); line-height:1.6; margin-bottom:10px; }
+  .res { background:var(--card); border-radius:12px; padding:14px; margin-top:6px; border-left:6px solid #6b7280; }
+  .res.CALL { border-color:var(--up); } .res.PUT { border-color:var(--dn); }
+  .res .big { font-size:24px; font-weight:800; margin-bottom:6px; }
+  .res .line { font-size:14px; margin:3px 0; }
+  .up { color:var(--up); } .dn { color:var(--dn); }
+  .warn { font-size:12px; color:#f59e0b; margin:8px 0; line-height:1.5; }
+  .foot { font-size:11px; color:var(--mut); margin:18px 0 24px; line-height:1.5; }
+</style>
+</head>
+<body>
+<h1>📷 Robot Foto — Supertrend + MACD + RSI</h1>
+<div class="sub">Pran yon foto graf la (oswa chwazi yon screenshot), trase yon rektang sou bouji yo, epi robot la di w si se CALL oswa PUT.</div>
+
+<div class="steps">
+  <b>Anvan ou pran foto a:</b><br>
+  1. Graf la an bouji <b>1 minit (M1)</b>.<br>
+  2. <b>Retire Supertrend</b> ak lòt liy sou graf la (yo bloke lekti bouji yo).<br>
+  3. <b>Zoom out</b> pou w wè omwen <b>45 bouji</b>.<br>
+  4. Pran foto a <b>nan 10 premye segonn yon nouvo minit</b> (apre bouji a fèmen).
+</div>
+
+<label class="btn" for="file">📷 Pran foto / chwazi screenshot</label>
+<input type="file" id="file" accept="image/*">
+
+<div class="wrap"><canvas id="cv" width="10" height="10"></canvas></div>
+<div class="sub" id="hint">Pa gen imaj ankò.</div>
+<button class="btn" id="go" disabled>🔍 Analize</button>
+<button class="btn sec" id="reset" disabled>↺ Efase rektang lan</button>
+
+<div id="out"></div>
+
+<div class="foot">
+  Siyal la baze sou koulè bouji yo sou foto a, kidonk li apwoksimatif. Verifye bwat ble yo kouvri bouji yo byen anvan ou fè l konfyans. Pa gen garanti. Sou OTC, Pocket Option kontwole pri a, kidonk rete sou demo.
+</div>
+
+<script>
+const ST_PERIOD = 10, ST_MULT = 3.0, MF = 12, MS = 26, MSIG = 9, RSI_P = 14;
+
+function ema(values, span) {
+  const a = 2 / (span + 1), out = [values[0]];
+  for (let i = 1; i < values.length; i++) out.push(a * values[i] + (1 - a) * out[i - 1]);
+  return out;
+}
+
+function supertrend(c) {
+  const n = c.length, alpha = 1 / ST_PERIOD;
+  const tr = c.map((x, i) => i === 0 ? x.high - x.low :
+    Math.max(x.high - x.low, Math.abs(x.high - c[i-1].close), Math.abs(x.low - c[i-1].close)));
+  const atr = [tr[0]];
+  for (let i = 1; i < n; i++) atr.push(alpha * tr[i] + (1 - alpha) * atr[i-1]);
+  const ub = c.map((x, i) => (x.high + x.low) / 2 + ST_MULT * atr[i]);
+  const lb = c.map((x, i) => (x.high + x.low) / 2 - ST_MULT * atr[i]);
+  const upper = ub.slice(), lower = lb.slice(), dir = new Array(n).fill(1);
+  for (let i = 1; i < n; i++) {
+    upper[i] = (ub[i] < upper[i-1] || c[i-1].close > upper[i-1]) ? ub[i] : upper[i-1];
+    lower[i] = (lb[i] > lower[i-1] || c[i-1].close < lower[i-1]) ? lb[i] : lower[i-1];
+    if (dir[i-1] === 1) dir[i] = c[i].close < lower[i] ? -1 : 1;
+    else dir[i] = c[i].close > upper[i] ? 1 : -1;
+  }
+  return dir;
+}
+
+function rsi(closes, period) {
+  const n = closes.length;
+  if (n <= period) return null;
+  let gain = 0, loss = 0;
+  for (let i = 1; i <= period; i++) { const d = closes[i] - closes[i-1]; if (d >= 0) gain += d; else loss -= d; }
+  let ag = gain / period, al = loss / period;
+  for (let i = period + 1; i < n; i++) {
+    const d = closes[i] - closes[i-1];
+    ag = (ag * (period - 1) + Math.max(d, 0)) / period;
+    al = (al * (period - 1) + Math.max(-d, 0)) / period;
+  }
+  return al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+}
+
+function analyzeDetail(c) {
+  const closes = c.map(x => x.close);
+  const ef = ema(closes, MF), es = ema(closes, MS);
+  const line = ef.map((v, i) => v - es[i]);
+  const sig = ema(line, MSIG);
+  const dir = supertrend(c);
+  const n = c.length - 1, p = n - 1;
+  const hist = line[n] - sig[n];
+  const crossUp = line[p] <= sig[p] && line[n] > sig[n];
+  const crossDn = line[p] >= sig[p] && line[n] < sig[n];
+  const flipUp = dir[p] === -1 && dir[n] === 1;
+  const flipDn = dir[p] === 1 && dir[n] === -1;
+  let signal = null;
+  if ((crossUp && dir[n] === 1) || (flipUp && hist > 0)) signal = 'CALL';
+  else if ((crossDn && dir[n] === -1) || (flipDn && hist < 0)) signal = 'PUT';
+  const rv = rsi(closes, RSI_P);
+  let blocked = false;
+  if (rv !== null) {
+    if (signal === 'CALL' && rv >= 70) { signal = null; blocked = true; }
+    if (signal === 'PUT' && rv <= 30) { signal = null; blocked = true; }
+  }
+  return { signal, blocked, trend: dir[n], rsi: rv, macdAbove: hist > 0, crossUp, crossDn, flipUp, flipDn };
+}
+
+// ---- Lekti bouji nan yon imaj (RGBA) ----
+function runs(cols) {
+  const out = []; let s = -1;
+  for (let x = 0; x < cols.length; x++) {
+    if (cols[x] && s < 0) s = x;
+    else if (!cols[x] && s >= 0) { out.push([s, x]); s = -1; }
+  }
+  if (s >= 0) out.push([s, cols.length]);
+  return out;
+}
+
+function extract(masks, W, H, rad) {
+  const found = [];
+  const wick = (m, x, y) => m[y * W + x - 1] || m[y * W + x] || m[y * W + x + 1];
+  for (const [color, mask0] of masks) {
+    const mask = mask0;
+    const cols = new Uint8Array(W);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (mask[y * W + x]) cols[x] = 1;
+    for (const [x0, x1] of runs(cols)) {
+      const counts = new Array(H).fill(0); let total = 0;
+      for (let y = 0; y < H; y++) { let c = 0; for (let x = x0; x < x1; x++) c += mask[y * W + x]; counts[y] = c; total += c; }
+      if (total < 6) continue;
+      let w = 0, ymin = -1, ymax = -1;
+      for (let y = 0; y < H; y++) if (counts[y] > 0) { if (ymin < 0) ymin = y; ymax = y; if (counts[y] > w) w = counts[y]; }
+      let btop, bbot;
+      if (rad) {
+        btop = ymin; bbot = ymax;
+        const xc = Math.min(W - 2, Math.max(1, Math.round((x0 + x1 - 1) / 2)));
+        while (ymin > 0 && wick(mask0, xc, ymin - 1)) ymin--;
+        while (ymax < H - 1 && wick(mask0, xc, ymax + 1)) ymax++;
+      } else {
+        const thr = Math.max(1, 0.6 * w); btop = -1; bbot = -1;
+        for (let y = 0; y < H; y++) if (counts[y] >= thr) { if (btop < 0) btop = y; bbot = y; }
+      }
+      const P = y => H - y;
+      const o = color === 'g' ? P(bbot) : P(btop);
+      const c = color === 'g' ? P(btop) : P(bbot);
+      found.push({ x: (x0 + x1) / 2, w: x1 - x0, open: o, high: P(ymin), low: P(ymax), close: c, box: [x0, ymin, x1, ymax] });
+    }
+  }
+  if (!found.length) return [];
+  const ws = found.map(f => f.w).sort((a, b) => a - b);
+  const med = ws[Math.floor(ws.length / 2)];
+  return found.filter(f => f.w <= 2.5 * med + 2).sort((a, b) => a.x - b.x);
+}
+
+function detectCandles(img) {
+  const { data, width: W, height: H } = img;
+  const g = new Uint8Array(W * H), r = new Uint8Array(W * H);
+  for (let i = 0, p = 0; i < W * H; i++, p += 4) {
+    const R = data[p], G = data[p+1], B = data[p+2];
+    const mx = Math.max(R, G, B), mn = Math.min(R, G, B), d = mx - mn;
+    if (mx < 115 || d / mx < 0.45) continue;
+    let h;
+    if (mx === R) h = ((G - B) / d) % 6; else if (mx === G) h = (B - R) / d + 2; else h = (R - G) / d + 4;
+    h *= 60; if (h < 0) h += 360;
+    if (h >= 62 && h <= 160) g[i] = 1;
+    else if (h >= 345 || h <= 28) r[i] = 1;
+  }
+  const masks = [['g', g], ['r', r]];
+  return extract(masks, W, H, 0);
+}
+
+// ---------- UI ----------
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+let imgObj = null, sel = null, dragging = false, startPt = null, boxes = [];
+
+function redraw() {
+  if (!imgObj) return;
+  ctx.drawImage(imgObj, 0, 0, cv.width, cv.height);
+  ctx.lineWidth = Math.max(1, cv.width / 600);
+  if (boxes.length) {
+    ctx.strokeStyle = '#38bdf8';
+    boxes.forEach(b => ctx.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]));
+  }
+  if (sel) {
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = Math.max(2, cv.width / 300);
+    ctx.setLineDash([10, 6]); ctx.strokeRect(sel.x, sel.y, sel.w, sel.h); ctx.setLineDash([]);
+  }
+}
+
+$('file').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    const max = 1400, k = Math.min(1, max / Math.max(img.width, img.height));
+    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+    imgObj = img; sel = null; boxes = []; $('out').innerHTML = '';
+    redraw();
+    $('hint').textContent = 'Trase yon rektang (rale dwèt ou) sou bouji yo sèlman, san pri yo sou bò dwat.';
+    $('go').disabled = false; $('reset').disabled = false;
+  };
+  img.src = URL.createObjectURL(f);
+};
+
+function pt(ev) {
+  const r = cv.getBoundingClientRect(), t = ev.touches ? ev.touches[0] : ev;
+  return { x: (t.clientX - r.left) * cv.width / r.width, y: (t.clientY - r.top) * cv.height / r.height };
+}
+function down(ev) { if (!imgObj) return; ev.preventDefault(); dragging = true; startPt = pt(ev); sel = { x: startPt.x, y: startPt.y, w: 0, h: 0 }; boxes = []; redraw(); }
+function move(ev) {
+  if (!dragging) return; ev.preventDefault();
+  const p = pt(ev);
+  sel = { x: Math.min(startPt.x, p.x), y: Math.min(startPt.y, p.y), w: Math.abs(p.x - startPt.x), h: Math.abs(p.y - startPt.y) };
+  redraw();
+}
+function up() { dragging = false; }
+cv.addEventListener('touchstart', down, { passive: false });
+cv.addEventListener('touchmove', move, { passive: false });
+cv.addEventListener('touchend', up);
+cv.addEventListener('mousedown', down);
+cv.addEventListener('mousemove', move);
+window.addEventListener('mouseup', up);
+
+$('reset').onclick = () => { sel = null; boxes = []; $('out').innerHTML = ''; redraw(); };
+
+$('go').onclick = () => {
+  if (!imgObj) return;
+  const r = (sel && sel.w > 20 && sel.h > 20) ? sel : { x: 0, y: 0, w: cv.width, h: cv.height };
+  ctx.drawImage(imgObj, 0, 0, cv.width, cv.height);
+  const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
+  const data = ctx.getImageData(x, y, w, h);
+  const cs = detectCandles(data);
+  boxes = cs.map(c => [c.box[0] + x, c.box[1] + y, c.box[2] + x, c.box[3] + y]);
+  redraw();
+  show(cs);
+};
+
+function show(cs) {
+  const out = $('out');
+  const n = cs.length;
+  if (n < 12) {
+    out.innerHTML = `<div class="res"><div class="big">⚪ Pa ka li graf la</div>
+      <div class="line">Mwen jwenn sèlman ${n} bouji. Verifye rektang lan kouvri bouji yo, ke Supertrend retire, epi foto a klè.</div></div>`;
+    return;
+  }
+  const closed = cs.slice(0, -1);
+  const warns = [];
+  if (closed.length < MS + MSIG + 5) {
+    out.innerHTML = `<div class="res"><div class="big">⚪ Pa ase bouji</div>
+      <div class="line">Mwen jwenn ${n} bouji, men mwen bezwen omwen ${MS + MSIG + 6}. Zoom out graf la epi pran foto a ankò.</div></div>`;
+    return;
+  }
+  if (closed.length < 45) warns.push(`Mwen wè sèlman ${n} bouji. Avèk plis pase 45, MACD pi fyab.`);
+  const d = analyzeDetail(closed);
+  const kind = d.signal || '';
+  const head = d.signal === 'CALL' ? '🟢 CALL (monte)' : d.signal === 'PUT' ? '🔴 PUT (desann)' : '⚪ Pa gen siyal kounye a';
+  const trend = d.trend === 1 ? '<span class="up">▲ monte</span>' : '<span class="dn">▼ desann</span>';
+  const macd = d.macdAbove ? 'anlè liy siyal li' : 'anba liy siyal li';
+  const why = d.signal ? 'Antre sou 1 minit, sèlman si foto a te pran nan 10 premye segonn minit la.'
+    : (d.blocked ? 'Siyal la bloke pa RSI (mache a deja twò wo oswa twò ba).' : 'Kondisyon yo pa reyini ansanm.');
+  out.innerHTML = `<div class="res ${kind}"><div class="big">${head}</div>
+    <div class="line">Bouji detekte: ${n}</div>
+    <div class="line">Supertrend: ${trend}</div>
+    <div class="line">MACD: ${macd}</div>
+    <div class="line">RSI: ${d.rsi != null ? d.rsi.toFixed(0) : '-'}</div>
+    <div class="line" style="color:var(--mut);margin-top:6px">${why}</div>
+    ${warns.map(w => `<div class="warn">${w}</div>`).join('')}</div>`;
+}
+</script>
+</body>
+</html>
